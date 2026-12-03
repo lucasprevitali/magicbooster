@@ -1,0 +1,14 @@
+{
+  "name": "MagicBooster",
+  "short_name": "MagicBooster",
+  "description": "Simulatore di bustine di Magic con pull rate reali, Cardex e tornei di artwork.",
+  "start_url": "./#bustine",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#14110e",
+  "theme_color": "#14110e",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

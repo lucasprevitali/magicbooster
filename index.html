@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14110e">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>MagicBooster</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800&family=Crimson+Pro:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="#bustine"><svg class="sigil" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="25" fill="none" stroke="#cfa54a" stroke-width="1.6" opacity=".8"/><path d="M24.5 19h15l1.5 2.5-1.5 2.5v16l1.5 2.5-1.5 2.5h-15L23 42.5l1.5-2.5V24L23 21.5z" fill="#1c2b44" stroke="#ecd08a" stroke-width="1.8" stroke-linejoin="round"/><path d="M27 32h10M32 27v10" stroke="#ecd08a" stroke-width="1.4" stroke-linecap="round" opacity=".7"/><circle cx="32.0" cy="7.0" r="5.2" fill="#f2e8c4" stroke="#101a2b" stroke-width="1.6"/><circle cx="55.8" cy="24.3" r="5.2" fill="#3f86c6" stroke="#101a2b" stroke-width="1.6"/><circle cx="46.7" cy="52.2" r="5.2" fill="#6e6275" stroke="#101a2b" stroke-width="1.6"/><circle cx="17.3" cy="52.2" r="5.2" fill="#cf4a35" stroke="#101a2b" stroke-width="1.6"/><circle cx="8.2" cy="24.3" r="5.2" fill="#3d9058" stroke="#101a2b" stroke-width="1.6"/></svg><span>Magic<b>Booster</b></span></a>
+  <nav id="tabs">
+    <button data-tab="bustine">Bustine</button>
+    <button data-tab="cardex">Cardex</button>
+    <button data-tab="torneo">Torneo</button>
+    <button data-tab="impostazioni">⚙</button>
+  </nav>
+  <div class="wallets">
+    <a class="demo-badge hidden" id="demoBadge" href="#impostazioni" title="Modalità demo: bustine illimitate, niente salvataggio">DEMO</a>
+    <div class="wallet" id="free" title="Bustine gratis">🎁 <b>0</b></div>
+    <div class="wallet" id="wallet" title="Valuta"><span class="coin"></span><b id="coins">0</b></div>
+  </div>
+</header>
+<main id="view"></main>
+<div id="modal" class="modal hidden"></div>
+<div id="toast" class="toast"></div>
+<script src="js/core.js"></script>
+<script src="js/store.js"></script>
+<script src="js/api.js"></script>
+<script src="js/app.js"></script>
+<script>if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});</script>
+</body>
+</html>
