@@ -6,7 +6,7 @@
   const fmt = n => Math.round(n).toLocaleString('it-CH');
   const usd = n => '$' + (n >= 100 ? fmt(n) : n.toFixed(2));
 
-  const TOUR_DAILY = 100, SELL_RATE = 0.5; // torneo: 100 monete + 1 carta del torneo solo il primo completato del giorno
+  const TOUR_DAILY = 150, SELL_RATE = 0.5; // torneo: 150 monete (100 fino al 4.12.2026) + 1 carta del torneo solo il primo completato del giorno
   // Elo e classifica sospesi per ora: i tornei danno solo monete. I dati Elo già salvati restano intatti.
   const ELO_ON = false;
   const FREE_EVERY = 6 * 3600e3, FREE_MAX = 2; // una bustina gratis ogni 6 ore, se ne accumulano al massimo 2
@@ -15,7 +15,7 @@
 
   const S = {
     tab: 'bustine', pool: null, poolMap: new Map(), poolStatus: null,
-    elo: new Map(), coll: new Map(), wallet: { coins: 0, earned: 0, spent: 0, sold: 0, free: FREE_MAX, freeAt: 0, mystery: 0 },
+    elo: new Map(), coll: new Map(), wallet: { coins: 0, earned: 0, spent: 0, sold: 0, free: FREE_MAX, freeAt: 0, mystery: 0, mysteryC: 0 },
     tour: null, history: [], settings: { showElo: false, view: 'card', sound: true, demo: false },
     sets: null, setInfo: new Map(), opening: null, cardexSet: null, cardexAll: false,
     lbQuery: '', setsQuery: '', setsSort: 'new', busy: false, downloading: null
@@ -179,7 +179,7 @@
      3 round al giorno. La scelta delle carte segue uno "scenario" diverso a ogni round
      così la composizione non è mai prevedibile (vedi pgPickRound).
      ===================================================================== */
-  const PG_PER_DAY = 3, PG_CARDS = 5, PG_MIN = 0.1, PG_MAX = 500;
+  const PG_PER_DAY = 3, PG_CARDS = 5, PG_MIN = 0.1, PG_MAX = 500, PG_BONUS = 8;
   // fasce di prezzo logaritmiche (in $) e il loro peso di base nell'estrazione
   const PG_BANDS = [[0.1, 0.25], [0.25, 0.6], [0.6, 1.5], [1.5, 4], [4, 10], [10, 25], [25, 60], [60, 150], [150, 500]];
   const PG_W = [1, 1.15, 1.3, 1.35, 1.3, 1.15, 0.9, 0.65, 0.35];
@@ -209,11 +209,12 @@
   };
   function pgScore(guess, real) {
     const r = Math.max(guess / real, real / guess);
-    if (Math.abs(guess - real) < 0.005) return { coins: 10, label: 'Prezzo esatto!', r, exact: true };
-    if (r <= 1.25) return { coins: 5, label: 'Perfetto', r };
-    if (r <= 1.5) return { coins: 3, label: 'Molto vicino', r };
-    if (r <= 2) return { coins: 1, label: 'Vicino', r };
-    return { coins: 0, label: r <= 4 ? 'Lontano' : 'Molto lontano', r };
+    // premi alzati il 4.12.2026 (prima 10/5/3/1); tier = classe del pallino
+    if (Math.abs(guess - real) < 0.005) return { coins: 15, tier: 10, label: 'Prezzo esatto!', r, exact: true };
+    if (r <= 1.25) return { coins: 7, tier: 5, label: 'Perfetto', r };
+    if (r <= 1.5) return { coins: 4, tier: 3, label: 'Molto vicino', r };
+    if (r <= 2) return { coins: 2, tier: 1, label: 'Vicino', r };
+    return { coins: 0, tier: 0, label: r <= 4 ? 'Lontano' : 'Molto lontano', r };
   }
   const pickW = pairs => { let t = pairs.reduce((a, [, w]) => a + w, 0), x = Math.random() * t; for (const [v, w] of pairs) { if ((x -= w) <= 0) return v; } return pairs[pairs.length - 1][0]; };
 
@@ -336,8 +337,8 @@
         <p class="lead">Guadagna monete per le bustine mettendo alla prova quello che sai di Magic.</p>
         ${demo() ? `<div class="freebar">Modalità demo attiva: le partite non danno monete e non vengono contate. Si disattiva in <a href="#impostazioni">Impostazioni</a>.</div>` : ''}
         <div class="gm-grid">
-          ${tile('prezzo', 'Indovina il prezzo', 'Cinque carte vere: stima il loro prezzo di mercato. Fino a 55 monete a partita.', pLeft, PG_PER_DAY, S.pg.round && S.pg.round.idx < PG_CARDS)}
-          ${tile('quiz', 'Quiz Magic', 'Dieci domande su set, artisti, nomi, costi di mana e anni di uscita. Fino a 40 monete a partita.', qLeft, QZ_PER_DAY, S.qz.round && S.qz.round.idx < QZ_N)}
+          ${tile('prezzo', 'Indovina il prezzo', 'Cinque carte vere: stima il loro prezzo di mercato. Fino a 83 monete a partita.', pLeft, PG_PER_DAY, S.pg.round && S.pg.round.idx < PG_CARDS)}
+          ${tile('quiz', 'Quiz Magic', 'Dieci domande su set, simboli, nomi, costi di mana e anni di uscita. Fino a 55 monete a partita.', qLeft, QZ_PER_DAY, S.qz.round && S.qz.round.idx < QZ_N)}
         </div>
       </div>`;
     view().querySelectorAll('[data-game]').forEach(b => b.onclick = () => { S.gameView = b.dataset.game; render(); });
@@ -357,11 +358,11 @@
         ${demo() ? `<div class="freebar">Modalità demo attiva: i round sono illimitati ma non danno monete e non vengono contati. Per giocare sul serio disattivala in <a href="#impostazioni">Impostazioni</a>.</div>` : ''}
         <p class="lead">Cinque carte vere, cinque prezzi di mercato. Sposta il cursore sul valore che pensi abbia ogni carta: più ti avvicini, più monete vinci.</p>
         <div class="pg-rules">
-          <div><b>10</b><span>monete se indovini il prezzo esatto, al centesimo</span></div>
-          <div><b>5</b><span>entro il 25% del prezzo</span></div>
-          <div><b>3</b><span>entro il 50%</span></div>
-          <div><b>1</b><span>entro la metà o il doppio</span></div>
-          <div><b>+5</b><span>se stai entro il 50% su tutte e cinque</span></div>
+          <div><b>15</b><span>monete se indovini il prezzo esatto, al centesimo</span></div>
+          <div><b>7</b><span>entro il 25% del prezzo</span></div>
+          <div><b>4</b><span>entro il 50%</span></div>
+          <div><b>2</b><span>entro la metà o il doppio</span></div>
+          <div><b>+${PG_BONUS}</b><span>se stai entro il 50% su tutte e cinque</span></div>
         </div>
         <p class="muted">Prezzi TCGplayer della versione non foil, aggiornati ogni giorno da Scryfall. Ogni round ha uno scenario diverso: misto, tutte dallo stesso set, solo rare e mitiche, oppure una carta con la sua ristampa. ${demo() ? 'Modalità demo: round illimitati, nessuna moneta.' : `Puoi giocare ${PG_PER_DAY} round al giorno.`}</p>
         <div class="row">
@@ -419,7 +420,7 @@
       <div class="page pg">
         <div class="pg-head">
           <div><h2>Indovina il prezzo${r.demo ? ' <span class="demo-badge">DEMO</span>' : ''}</h2><span class="muted">${esc(sc.label)}${r.scen === 'set' && r.note ? ': ' + esc(r.note) : ''}. ${esc(sc.desc)}</span></div>
-          <div class="pg-dots">${r.cards.map((x, i) => `<i class="${i < r.idx ? 'd' + pgScore(x.guess, x.card.usd).coins : i === r.idx ? 'now' : ''}"></i>`).join('')}</div>
+          <div class="pg-dots">${r.cards.map((x, i) => `<i class="${i < r.idx ? 'd' + pgScore(x.guess, x.card.usd).tier : i === r.idx ? 'now' : ''}"></i>`).join('')}</div>
         </div>
         <div class="pg-main">
           <div class="spot" id="pgSpot"></div>
@@ -496,11 +497,11 @@
   async function pgFinish() {
     const r = S.pg.round;
     const sc = r.cards.map(x => pgScore(x.guess, x.card.usd));
-    const bonus = sc.every(x => x.r <= 1.5) ? 5 : 0;
+    const bonus = sc.every(x => x.r <= 1.5) ? PG_BONUS : 0;
     r.total = sc.reduce((a, x) => a + x.coins, 0) + bonus; r.bonus = bonus;
     if (!r.demo) {
       S.wallet.coins += r.total; S.wallet.earned += r.total;
-      const st = S.pg.stats; st.rounds++; st.cards += PG_CARDS; st.perfect += sc.filter(x => x.coins === 5).length; st.coins += r.total;
+      const st = S.pg.stats; st.rounds++; st.cards += PG_CARDS; st.perfect += sc.filter(x => x.tier === 5).length; st.coins += r.total;
       await saveWallet();
       mEvent('price', { coins: r.total });
     }
@@ -548,10 +549,10 @@
 
   /* =====================================================================
      GIOCHI · QUIZ MAGIC
-     10 domande a scelta multipla (4 risposte, 15 secondi). Carte varie: molte note, altre meno,
+     10 domande a scelta multipla (4 risposte, 20 secondi). Carte varie: molte note, altre meno,
      qualcuna presa da tutto l'archivio. Risposte sbagliate scelte vicine a quella giusta.
      ===================================================================== */
-  const QZ_PER_DAY = 3, QZ_N = 10, QZ_TIME = 15, QZ_FAST = 5;
+  const QZ_PER_DAY = 3, QZ_N = 10, QZ_TIME = 20, QZ_FAST = 10, QZ_RIGHT = 3, QZ_PERFECT = 15; // dal 4.12.2026 (prima 15 s, veloce entro 5 s, 2 a risposta, +10)
   const QZ_BASE = 'game:paper lang:en -is:digital -is:funny -t:token -t:emblem -layout:art_series -st:memorabilia -border:gold -is:promo -st:box -t:basic -is:oversized';
   // solo carte con cornice "classica": le zone da coprire (nome, costo, simbolo del set, riga in basso) stanno sempre negli stessi punti
   const QZ_FRAME = 'layout:normal -is:fullart -is:borderless -is:showcase -is:extendedart -frame:future -is:etched -is:textless -t:saga -t:class -t:case -t:battle';
@@ -559,7 +560,6 @@
   const QZ_MASKS = { setArt: ['symbol', 'foot'], artist: ['foot'], name: ['name'], cost: ['cost'], year: ['symbol', 'foot'] };
   const QZ_TYPES = {
     setArt: 'Di che set è questa illustrazione?',
-    artist: 'Chi ha illustrato questa carta?',
     name: 'Come si chiama questa carta?',
     cost: 'Quanto costa di mana?',
     symbol: 'Di che espansione è questo simbolo?',
@@ -713,11 +713,11 @@
       <div class="page narrow pg-intro">
         ${backToGames()}
         <h2>Quiz Magic</h2>
-        <p class="lead">Dieci domande, quattro risposte, quindici secondi ciascuna. Set, artisti, nomi, costi di mana e anni di uscita, su carte famose e meno famose.</p>
+        <p class="lead">Dieci domande, quattro risposte, venti secondi ciascuna. Set, simboli, nomi, costi di mana e anni di uscita, su carte famose e meno famose.</p>
         <div class="pg-rules">
-          <div><b>2</b><span>monete per ogni risposta giusta</span></div>
+          <div><b>${QZ_RIGHT}</b><span>monete per ogni risposta giusta</span></div>
           <div><b>+1</b><span>se rispondi entro ${QZ_FAST} secondi</span></div>
-          <div><b>+10</b><span>se rispondi giusto a tutte e dieci</span></div>
+          <div><b>+${QZ_PERFECT}</b><span>se rispondi giusto a tutte e dieci</span></div>
           <div><b>${QZ_TIME}"</b><span>per domanda; se scade conta come sbagliata</span></div>
         </div>
         <p class="muted">${demo() ? 'Modalità demo: quiz illimitati, nessuna moneta.' : `Puoi fare ${QZ_PER_DAY} quiz al giorno.`} Tasti: 1–4 per rispondere, Invio per la domanda successiva.</p>
@@ -797,7 +797,7 @@
   function qzResHtml(q) {
     const ok = q.pick === q.answer;
     const sec = (q.ms / 1000).toFixed(1);
-    return `<div class="pg-res ${ok ? 's5' : 's0'}"><p class="pg-verdict">${ok ? (q.ms <= QZ_FAST * 1000 ? `Giusto, e veloce · +3 monete` : 'Giusto · +2 monete') : q.pick === '' ? 'Tempo scaduto' : 'Sbagliato'}</p>
+    return `<div class="pg-res ${ok ? 's5' : 's0'}"><p class="pg-verdict">${ok ? (q.ms <= QZ_FAST * 1000 ? `Giusto, e veloce · +${QZ_RIGHT + 1} monete` : `Giusto · +${QZ_RIGHT} monete`) : q.pick === '' ? 'Tempo scaduto' : 'Sbagliato'}</p>
       <p class="muted">${ok ? `Risposto in ${sec} secondi. ` : `La risposta giusta era ${q.mana ? manaHtml(q.answer) : `<b>${esc(q.answer)}</b>`}. `}${esc(q.info || '')}</p></div>`;
   }
 
@@ -823,8 +823,8 @@
     const r = S.qz.round;
     const right = r.qs.filter(q => q.pick === q.answer);
     const fast = right.filter(q => q.ms <= QZ_FAST * 1000).length;
-    r.bonus = right.length === QZ_N ? 10 : 0;
-    r.total = right.length * 2 + fast + r.bonus; r.right = right.length; r.fast = fast;
+    r.bonus = right.length === QZ_N ? QZ_PERFECT : 0;
+    r.total = right.length * QZ_RIGHT + fast + r.bonus; r.right = right.length; r.fast = fast;
     if (!r.demo) {
       S.wallet.coins += r.total; S.wallet.earned += r.total;
       const st = S.qz.stats; st.quizzes++; st.right += right.length; st.total += QZ_N; st.coins += r.total;
@@ -841,7 +841,7 @@
     view().innerHTML = `
       <div class="page narrow pg-sum">
         <h2>Risultato del quiz</h2>
-        <p class="lead">${r.right} ${r.right === 1 ? 'risposta giusta' : 'risposte giuste'} su ${QZ_N}${r.fast ? `, ${r.fast} entro ${QZ_FAST} secondi` : ''}. ${r.demo ? 'Quiz demo: nessuna moneta.' : `Hai vinto ${coin(r.total)}${r.bonus ? ' (bonus di 10 per il quiz perfetto)' : ''}.`}</p>
+        <p class="lead">${r.right} ${r.right === 1 ? 'risposta giusta' : 'risposte giuste'} su ${QZ_N}${r.fast ? `, ${r.fast} entro ${QZ_FAST} secondi` : ''}. ${r.demo ? 'Quiz demo: nessuna moneta.' : `Hai vinto ${coin(r.total)}${r.bonus ? ' (bonus di ${QZ_PERFECT} per il quiz perfetto)' : ''}.`}</p>
         <div class="qz-list">${r.qs.map((q, i) => `
           <div class="qz-row ${q.pick === q.answer ? 'ok' : 'ko'}">
             <i>${i + 1}</i>
@@ -953,7 +953,7 @@
     view().innerHTML = `
       <div class="duel-wrap">
         <div class="duel-head">
-          <div><span class="stage">${stageText(t, m)}</span><span class="muted"> · sfida ${pr.played + 1} di ${pr.total}</span></div>
+          <div><span class="stage-name">${stageText(t, m)}</span><span class="muted"> · sfida ${pr.played + 1} di ${pr.total}</span></div>
           <div class="bar thin"><i style="width:${pr.played / pr.total * 100}%"></i></div>
         </div>
         <div class="duel ${m.stage === 'F' ? 'final' : ''}">
@@ -1038,7 +1038,7 @@
     await Promise.all([changed.length ? Store.putMany('elo', changed) : null, Store.put('meta', 'history', S.history)]);
   }
 
-  // premio del giorno: il primo torneo completato vale 100 monete e una carta a caso tra le 32 del torneo
+  // premio del giorno: il primo torneo completato vale TOUR_DAILY monete e una carta a caso tra le 32 del torneo
   const tourPrizeToday = () => S.tourPrizeDay === today();
   async function tourPrize(t) {
     S.tourPrizeDay = today();
@@ -1071,11 +1071,11 @@
         <h1>Torneo concluso</h1>
         <div class="podium">${pod(r.second, 2, '2° posto', Core.Elo.BONUS[2])}${pod(r.first, 1, 'Campione', Core.Elo.BONUS[1])}${pod(r.third, 3, '3° posto', Core.Elo.BONUS[3])}</div>
         ${t.prize ? `<div class="tour-prize"><img src="${esc(t.prize.normal)}" alt="${esc(t.prize.name)}"><div><h3>Premio del giorno</h3><p>${coin(t.prize.coins)} e una carta del torneo per il tuo Cardex:</p><b>${esc(t.prize.name)}</b><span class="muted">${esc(t.prize.setName)}${t.prize.isNew ? ' · nuova nel Cardex' : ' · ne hai una copia in più'}</span></div></div>` : `<p class="muted">${demo() ? 'Torneo demo: nessun premio.' : 'Torneo giocato per divertimento: il premio di oggi l\'avevi già vinto.'}</p>`}
-        <div class="row center"><button class="btn gold big" id="again">Nuovo torneo</button><button class="btn ghost" id="bracket">Tabellone</button><button class="btn ghost" id="toPacks">Vai alle bustine</button></div>
+        <div class="row center"><button class="btn gold big" id="again">Nuovo torneo</button><button class="btn ghost" id="bracket">Tabellone</button><button class="btn ghost" id="toHome">Home</button></div>
       </div>`;
     $('#again').onclick = async () => { S.tour = null; await Store.del('meta', 'tour'); newTour(); };
     $('#bracket').onclick = showBracket;
-    $('#toPacks').onclick = () => go('bustine');
+    $('#toHome').onclick = () => go('bustine');
   }
 
   function showBracket() {
@@ -1158,9 +1158,9 @@
         <div class="row between wrap"><h2>Bustine</h2>
           <div class="row"><input id="sq" class="search" placeholder="Cerca espansione o anno…" value="${esc(S.setsQuery)}">
           <select id="ss"><option value="new">Più recenti</option><option value="old">Più vecchie</option><option value="name">Nome</option></select></div></div>
-        ${demo() ? `<div class="freebar">Modalità demo: bustine illimitate, nessun costo e nessun salvataggio nel Cardex. Si disattiva da <a href="#impostazioni">Impostazioni</a>.</div>` : S.wallet.free ? `<div class="freebar row between wrap"><span>🎁 Hai <b>${S.wallet.free}</b> bustin${S.wallet.free === 1 ? 'a' : 'e'} gratis: valgono per la bustina base delle espansioni uscite nell'ultimo anno (esclusi i Mystery Booster).</span><button class="btn ${freeOnly ? 'gold' : 'ghost'}" id="freeOnly">${freeOnly ? 'Mostra tutte' : 'Solo quelle gratis'}</button></div>` : `<div class="freebar dim">Prossima bustina gratis tra ${freeLeft()} · oppure guadagna monete con i <a href="#torneo">tornei</a>.</div>`}
+        ${demo() ? `<div class="freebar">Modalità demo: bustine illimitate, nessun costo e nessun salvataggio nel Cardex. Si disattiva da <a href="#impostazioni">Impostazioni</a>.</div>` : S.wallet.free ? `<div class="freebar row between wrap"><span>🎁 Hai <b>${S.wallet.free}</b> bustin${S.wallet.free === 1 ? 'a' : 'e'} gratis: valgono per la bustina base delle espansioni uscite nell'ultimo anno (esclusi i Mystery Booster).</span><button class="btn ${freeOnly ? 'gold' : 'ghost'}" id="freeOnly">${freeOnly ? 'Mostra tutte' : 'Solo quelle gratis'}</button></div>` : `<div class="freebar dim">Prossima bustina gratis tra ${freeLeft()}.</div>`}
         ${(() => { const f = featuredSet(); return f ? `<div class="feat-box banner"><img class="seticon" src="${esc(f.icon)}" alt=""><div><b>Nuovo: ${esc(f.name)}</b><span class="muted">Uscito il ${new Date(f.date).toLocaleDateString('it-CH')}. Per una settimana le sue bustine costano il ${FEAT_OFF * 100}% in meno.</span></div><button class="btn gold" id="featOpen">Apri le sue bustine</button></div>` : ''; })()}
-        ${!demo() && S.wallet.mystery > 0 ? `<div class="freebar mystery"><span>✦ Hai <b>${S.wallet.mystery}</b> ${S.wallet.mystery === 1 ? 'bustina misteriosa' : 'bustine misteriose'}: una bustina base di un'espansione scelta a caso.</span><button class="btn gold" id="openMystery">Apri una bustina misteriosa</button></div>` : ''}
+        ${!demo() && (S.wallet.mystery > 0 || S.wallet.mysteryC > 0) ? `<div class="freebar mystery"><span>✦ Hai ${mystTxt(S.wallet.mystery || 0, S.wallet.mysteryC || 0).replace(/^(\d+)/, '<b>$1</b>').replace(/\+ (\d+)/, '+ <b>$1</b>')}: ${S.wallet.mystery > 0 ? 'la bustina base' : ''}${S.wallet.mystery > 0 && S.wallet.mysteryC > 0 ? ' o la Collector Booster' : S.wallet.mysteryC > 0 ? 'la Collector Booster' : ''} di un'espansione scelta a caso.</span><div class="row">${S.wallet.mystery > 0 ? `<button class="btn gold" id="openMystery">Apri una bustina misteriosa</button>` : ''}${S.wallet.mysteryC > 0 ? `<button class="btn gold" id="openMysteryC">Apri una Collector misteriosa</button>` : ''}</div></div>` : ''}
         <p class="muted">${list.length} espansioni. Il prezzo di ogni bustina è proporzionale al suo valore reale (valore atteso dai prezzi di mercato Scryfall, ${Api.COIN_PER_USD} monete = 1 $).</p>
         <div class="setgrid">${list.map(s => {
           const info = S.setInfo.get(s.code);
@@ -1173,21 +1173,30 @@
     const inp = $('#sq');
     inp.oninput = () => { S.setsQuery = inp.value; const pos = inp.selectionStart; renderBustine(); const n = $('#sq'); n.focus(); n.setSelectionRange(pos, pos); };
     view().querySelectorAll('.setcard').forEach(b => b.onclick = () => openSetPanel(S.sets.find(s => s.code === b.dataset.code)));
-    if ($('#openMystery')) $('#openMystery').onclick = openMystery;
+    if ($('#openMystery')) $('#openMystery').onclick = () => openMystery('');
+    if ($('#openMysteryC')) $('#openMysteryC').onclick = () => openMystery('C');
     if ($('#featOpen')) $('#featOpen').onclick = () => openSetPanel(featuredSet());
   }
 
-  async function openMystery() {
-    if (S.busy || !(S.wallet.mystery > 0)) return;
-    modal(`<h3>Bustina misteriosa</h3><div class="loading" id="myStep">Scelgo un'espansione a caso…</div>`);
-    const pool = S.sets.filter(s => s.openable);
-    for (let tries = 0; tries < 5; tries++) {
+  const isCollectorType = t => /^collector/.test(t.name) && t.name !== 'collector-sample';
+  async function openMystery(kind = '') {
+    const coll = kind === 'C';
+    if (S.busy || !(S.wallet[coll ? 'mysteryC' : 'mystery'] > 0)) return;
+    modal(`<h3>${coll ? 'Collector misteriosa' : 'Bustina misteriosa'}</h3><div class="loading" id="myStep">Scelgo un'espansione a caso…</div>`);
+    let pool = S.sets.filter(s => s.openable);
+    if (coll) { // solo i set che hanno una Collector Booster (dai dati statici; senza dati si prova a caso)
+      const idx = await Api.boosterIndex().catch(() => null);
+      if (idx && idx.sets) { const p = pool.filter(s => idx.sets[s.code] && idx.sets[s.code].types.some(isCollectorType)); if (p.length) pool = p; }
+    }
+    for (let tries = 0; tries < (coll ? 12 : 5); tries++) {
       const set = pool[Math.floor(Math.random() * pool.length)];
       const st = $('#myStep'); if (st) st.textContent = `Esce… ${set.name}! Preparo la bustina…`;
       let info;
       try { info = await fullInfo(set); } catch (e) { continue; }
       if (!info || !info.types.length) continue;
-      return buyPack(set, info, info.types[0].name, 'mystery');
+      const ty = coll ? info.types.find(isCollectorType) : info.types[0];
+      if (!ty) continue;
+      return buyPack(set, info, ty.name, coll ? 'mysteryC' : 'mystery');
     }
     closeModal(); toast('Scryfall non risponde: riprova tra poco');
   }
@@ -1223,8 +1232,8 @@
     const ty = info.types.find(t => t.name === typeName);
     if (S.busy) return;
     const isDemo = demo();
-    const mystery = free === 'mystery';
-    if (!isDemo && (mystery ? !(S.wallet.mystery > 0) : free ? (S.wallet.free <= 0 || ty !== info.types[0] || !freeOk(set)) : S.wallet.coins < packPrice(set, ty))) return;
+    const mystery = free === 'mystery' || free === 'mysteryC';
+    if (!isDemo && (mystery ? !(S.wallet[free] > 0) : free ? (S.wallet.free <= 0 || ty !== info.types[0] || !freeOk(set)) : S.wallet.coins < packPrice(set, ty))) return;
     S.busy = true;
     const box = $('#modal .modal-box');
     if (box) box.insertAdjacentHTML('beforeend', '<div class="loading">Apro la bustina…</div>');
@@ -1232,7 +1241,7 @@
     try { if (info.light) info = await fullInfo(set); cards = await Api.openPack(set, info, typeName); }
     catch (e) { S.busy = false; toast('Errore: ' + e.message); return; }
     if (isDemo) { /* demo: nessun costo */ }
-    else if (mystery) { S.wallet.mystery--; }
+    else if (mystery) { S.wallet[free]--; }
     else if (free) { tickFree(); S.wallet.free--; if (!S.wallet.freeAt) S.wallet.freeAt = Date.now(); }
     else { S.wallet.coins -= packPrice(set, ty); S.wallet.spent += packPrice(set, ty); }
     const changed = [];
@@ -1832,7 +1841,10 @@
      Percentuale del set, cicli, leggende di un colore, prime volte.
      Ogni traguardo si ottiene una volta sola (chiave in meta 'traguardi').
      ===================================================================== */
-  const ACH_PCT = [[25, 100, 0], [50, 250, 0], [75, 700, 0], [100, 2000, 5]]; // [percentuale, monete, bustine misteriose]
+  // [percentuale, monete, bustine misteriose, Collector misteriose]; al 100% le 2 normali diventano Collector con probabilità 1/3 ciascuna (5 in tutto, almeno 3 Collector)
+  const ACH_PCT = [[25, 100, 1, 0], [50, 250, 3, 0], [75, 700, 0, 3], [100, 2000, 2, 3]];
+  const ACH_PCT_UP = { 25: [1, 0], 50: [3, 0], 75: [0, 3], 100: [0, 3] }; // bustine in più per chi aveva già il traguardo (premi del 4.12.2026)
+  const mystTxt = (n, c) => [n ? `${n} ${n === 1 ? 'bustina misteriosa' : 'bustine misteriose'}` : '', c ? `${c} ${c === 1 ? 'Collector misteriosa' : 'Collector misteriose'}` : ''].filter(Boolean).join(' + ');
   const ACH_CYCLE = { common: 20, uncommon: 40, rare: 100, mythic: 200 };
   const ACH_FIRST = { mythic: [10, 'Prima mitica'], foilMythic: [30, 'Prima mitica foil'], foilToken: [15, 'Primo token foil'] };
   const COLOR_IT = { W: 'bianche', U: 'blu', B: 'nere', R: 'rosse', G: 'verdi' };
@@ -1886,7 +1898,7 @@
     const sets = await ensureSets();
     const parentOf = code => { const st = sets.find(x => x.code === code); return st && st.parent && st.type === 'token' ? st.parent : code; };
     const done = S.ach.done, fresh = [];
-    const give = (key, label, coins, mystery = 0, set = '') => { if (done[key]) return; done[key] = { at: Date.now(), coins, mystery, label, set }; fresh.push({ key, label, coins, mystery, set }); };
+    const give = (key, label, coins, mystery = 0, set = '', mysteryC = 0) => { if (done[key]) return; done[key] = { at: Date.now(), coins, mystery, mysteryC, label, set }; fresh.push({ key, label, coins, mystery, mysteryC, set }); };
     for (const code of [...new Set(codes.map(parentOf))]) {
       const st = sets.find(x => x.code === code);
       if (!st || !st.openable) continue;
@@ -1904,14 +1916,18 @@
       const base = pullable.length >= 20 ? pullable : cards;
       const ownedIds = new Set([...S.coll.entries()].filter(([, r]) => r.set === code && (r.n || 0) + (r.f || 0) > 0).map(([id]) => id));
       const pct = base.filter(c => ownedIds.has(c.id)).length / base.length * 100;
-      for (const [p, coins, my] of ACH_PCT) if (pct >= p) give(`pct:${code}:${p}`, `${p}% del set`, coins, my, st.name);
+      for (const [p, coins, my, myC] of ACH_PCT) if (pct >= p && !done[`pct:${code}:${p}`]) {
+        let n = my, c = myC;
+        if (p === 100) for (let i = 0; i < my; i++) if (Math.random() < 1 / 3) { n--; c++; }
+        give(`pct:${code}:${p}`, `${p}% del set`, coins, n, st.name, c);
+      }
       // cicli e leggende
       const names = ownedNames(code);
       for (const g of achGroups(code, base)) if (g.names.every(n => names.has(n))) give(g.key, g.label, g.coins, 0, st.name);
     }
     if (fresh.length) {
-      const coins = fresh.reduce((a, x) => a + x.coins, 0), my = fresh.reduce((a, x) => a + x.mystery, 0);
-      S.wallet.coins += coins; S.wallet.earned += coins; S.wallet.mystery = (S.wallet.mystery || 0) + my;
+      const coins = fresh.reduce((a, x) => a + x.coins, 0), my = fresh.reduce((a, x) => a + x.mystery, 0), myC = fresh.reduce((a, x) => a + (x.mysteryC || 0), 0);
+      S.wallet.coins += coins; S.wallet.earned += coins; S.wallet.mystery = (S.wallet.mystery || 0) + my; S.wallet.mysteryC = (S.wallet.mysteryC || 0) + myC;
       await Promise.all([Store.put('meta', 'traguardi', S.ach), saveWallet()]);
       if (S.ach.scanned) mEvent('ach', { n: fresh.length }); // la scansione iniziale non conta per le missioni
     }
@@ -1919,7 +1935,7 @@
   }
 
   const achListHtml = list => `<div class="ach-list">${list.map(a => `<div class="ach ${a.key.split(':')[0]}"><span class="ach-ico">${a.key.startsWith('pct:100') ? '♛' : a.key.startsWith('pct') ? '◆' : a.key.startsWith('first') ? '✦' : '❖'}</span>
-    <div><b>${esc(a.label)}</b><span class="muted">${esc(a.set || '')}</span></div><em>+${coin(a.coins)}${a.mystery ? ` · ${a.mystery} bustine misteriose` : ''}</em></div>`).join('')}</div>`;
+    <div><b>${esc(a.label)}</b><span class="muted">${esc(a.set || '')}</span></div><em>+${coin(a.coins)}${a.mystery || a.mysteryC ? ` · ${mystTxt(a.mystery, a.mysteryC)}` : ''}</em></div>`).join('')}</div>`;
 
   // nel riepilogo della bustina: riquadro con i traguardi appena sbloccati
   function achAttach() {
@@ -1935,8 +1951,23 @@
   }
 
   // primo avvio: premi per la collezione già esistente, mostrati tutti insieme
+  // premi nuovi per i traguardi di percentuale già raggiunti prima del 4.12.2026 (una volta sola)
+  async function achUpgrade() {
+    if (S.ach.v2) return;
+    S.ach.v2 = true;
+    let n = 0, c = 0;
+    if (S.ach.scanned && !demo()) for (const k of Object.keys(S.ach.done)) {
+      const m = /^pct:[^:]+:(\d+)$/.exec(k); if (!m || !ACH_PCT_UP[m[1]]) continue;
+      n += ACH_PCT_UP[m[1]][0]; c += ACH_PCT_UP[m[1]][1];
+    }
+    if (n || c) { S.wallet.mystery = (S.wallet.mystery || 0) + n; S.wallet.mysteryC = (S.wallet.mysteryC || 0) + c; await saveWallet(); setCoins(); if (S.tab === 'bustine') render(); }
+    await Store.put('meta', 'traguardi', S.ach);
+    if (n || c) modal(`<h3>Premi dei traguardi aggiornati</h3><p>Ora i traguardi di completamento dei set danno anche bustine misteriose. Per quelli che avevi già raggiunto ricevi ${mystTxt(n, c)}.</p><div class="row end"><button class="btn gold" data-close>Bene!</button></div>`);
+  }
+
   async function achInitialScan() {
     await achLoad();
+    await achUpgrade();
     if (S.ach.scanned) return;
     const codes = [...new Set([...S.coll.values()].filter(r => (r.n || 0) + (r.f || 0) > 0).map(r => r.set))];
     let list = [];
@@ -2046,7 +2077,7 @@
     const box = $('#achSet'); if (!box) return;
     const done = S.ach.done, names = ownedNames(code);
     const row = (key, label, have, tot, coins, extra = '') => `<div class="ach-row ${done[key] ? 'done' : ''}"><span class="ach-ico">${done[key] ? '✔' : '○'}</span><div><b>${esc(label)}</b>${extra}</div><span class="muted">${tot != null ? `${have} / ${tot}` : ''}</span><em>${coin(coins)}</em></div>`;
-    const pctRows = ACH_PCT.map(([p, c, my]) => row(`pct:${code}:${p}`, `${p}% del set${my ? ` + ${my} bustine misteriose` : ''}`, null, null, c)).join('');
+    const pctRows = ACH_PCT.map(([p, c, my, myC]) => row(`pct:${code}:${p}`, `${p}% del set + ${p === 100 ? '5 bustine misteriose (almeno 3 Collector)' : mystTxt(my, myC)}`, null, null, c)).join('');
     const groups = achGroups(code, base);
     const grRows = groups.map(g => { const have = g.names.filter(n => names.has(n)); const miss = g.names.filter(n => !names.has(n));
       return row(g.key, g.label, have.length, g.names.length, g.coins, miss.length && !done[g.key] ? `<span class="muted small">Mancano: ${miss.map(esc).join(', ')}</span>` : ''); }).join('');
