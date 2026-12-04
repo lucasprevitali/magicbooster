@@ -443,16 +443,27 @@
     let pulls;
     if (info.source === 'mtgjson') {
       const cfg = info.cfg[typeName];
+      // niente carte doppie nella stessa bustina (segnalato da Lucas il 4.12.2026): se una carta è già uscita
+      // in un altro slot (es. comune + wildcard, comune + foil) si ripesca dallo stesso foglio.
+      // Restano possibili solo nei fogli fissi (Jumpstart) e nello slot terra (terre base).
+      const taken = new Set();
+      const dupOk = sn => cfg.sheets[sn].fixed || (cfg.rank && cfg.rank[sn] === 50);
       pulls = Core.openFromConfig(cfg).map(p => {
-        let sid = info.map[p.uuid];
-        for (let i = 0; !sid && i < 15 && !cfg.sheets[p.sheet].fixed; i++) sid = info.map[Core.rerollFromSheet(cfg, p.sheet)];
+        const reroll = !cfg.sheets[p.sheet].fixed, avoid = !dupOk(p.sheet);
+        const ok = x => x && !(avoid && taken.has(x));
+        let sid = info.map[p.uuid], fallback = sid;
+        for (let i = 0; reroll && !ok(sid) && i < 25; i++) { const c = info.map[Core.rerollFromSheet(cfg, p.sheet)]; if (c && !fallback) fallback = c; sid = c; }
+        if (!ok(sid)) sid = fallback; // nessuna alternativa nel foglio: meglio il doppione che perdere la carta
+        let sheet = p.sheet;
         if (!sid) {
           // foglio senza corrispondenze Scryfall (es. The List): la carta viene sostituita da una comune
           const common = Object.keys(cfg.sheets).find(sn => cfg.rank && cfg.rank[sn] === 10 && !cfg.sheets[sn].foil);
-          for (let i = 0; !sid && common && i < 15; i++) sid = info.map[Core.rerollFromSheet(cfg, common)];
-          if (sid) return { id: sid, foil: p.foil, sheet: p.sheet + ' → sostituita da ' + common };
+          for (let i = 0; common && i < 25 && (!sid || taken.has(sid)); i++) { const c = info.map[Core.rerollFromSheet(cfg, common)]; if (c && (!sid || !taken.has(c))) sid = c; }
+          if (sid) sheet = p.sheet + ' → sostituita da ' + common;
         }
-        return sid ? { id: sid, foil: p.foil, sheet: p.sheet } : null;
+        if (!sid) return null;
+        taken.add(sid);
+        return { id: sid, foil: p.foil, sheet };
       }).filter(Boolean);
     } else {
       const bk = info.buckets ? Object.fromEntries(Object.entries(info.buckets).map(([k, v]) => [k, v.map(id => ({ id }))])) : buckets(await getSetCards(set.code));
