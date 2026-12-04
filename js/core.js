@@ -38,22 +38,17 @@
     }
   };
 
-  /* ---------------- Torneo: 8 gironi da 4 + eliminazione diretta ---------------- */
+  /* ---------------- Torneo: 32 a eliminazione diretta (i tornei vecchi a gironi restano giocabili) ---------------- */
   const GROUP_NAMES = 'ABCDEFGH';
   const MATCHDAYS = [[[0, 1], [2, 3]], [[0, 2], [1, 3]], [[0, 3], [1, 2]]];
-  const STAGE_LABEL = { G: 'Fase a gironi', R16: 'Ottavi di finale', QF: 'Quarti di finale', SF: 'Semifinali', '3P': 'Finale 3° posto', F: 'Finale' };
+  const STAGE_LABEL = { G: 'Fase a gironi', R32: 'Sedicesimi di finale', R16: 'Ottavi di finale', QF: 'Quarti di finale', SF: 'Semifinali', '3P': 'Finale 3° posto', F: 'Finale' };
 
   function newTournament(entrants, rng = rnd) {
     if (entrants.length !== 32) throw new Error('Servono 32 carte');
     const e = shuffle(entrants, rng);
-    const groups = [];
-    for (let g = 0; g < 8; g++) groups.push(e.slice(g * 4, g * 4 + 4));
     const matches = [];
-    MATCHDAYS.forEach((md, mi) => {
-      for (let g = 0; g < 8; g++) for (const [i, j] of md)
-        matches.push({ stage: 'G', md: mi + 1, group: g, a: groups[g][i], b: groups[g][j], winner: null });
-    });
-    return { id: Date.now().toString(36), created: Date.now(), entrants: e, groups, matches, done: false, result: null };
+    for (let i = 0; i < 32; i += 2) matches.push({ stage: 'R32', a: e[i], b: e[i + 1], winner: null });
+    return { id: Date.now().toString(36), created: Date.now(), format: 'ko', entrants: e, groups: [], matches, done: false, result: null };
   }
 
   function currentMatch(t) { return t.matches.find(m => m.winner == null) || null; }
@@ -93,6 +88,11 @@
     if (t.done || currentMatch(t)) return;
     const st = s => t.matches.filter(m => m.stage === s);
     const ko = (stage, a, b) => ({ stage, a, b, winner: null });
+    if (t.format === 'ko' && !st('R16').length) {
+      const w = st('R32').map(m => m.winner);
+      for (let i = 0; i < w.length; i += 2) t.matches.push(ko('R16', w[i], w[i + 1]));
+      return;
+    }
     if (!st('R16').length) {
       const top = [];
       for (let g = 0; g < 8; g++) { const s = groupStandings(t, g, eloOf); top.push([s[0].id, s[1].id]); }
@@ -117,7 +117,7 @@
   }
 
   function progress(t) {
-    const total = 48 + 8 + 4 + 2 + 2;
+    const total = t.format === 'ko' ? 16 + 8 + 4 + 2 + 2 : 48 + 8 + 4 + 2 + 2;
     return { played: t.matches.filter(m => m.winner != null).length, total };
   }
 

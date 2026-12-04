@@ -9,10 +9,12 @@
 <link rel="apple-touch-icon" href="icon.svg">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <title>MagicBooster</title>
+<link rel="preconnect" href="https://api.scryfall.com" crossorigin>
+<link rel="preconnect" href="https://cards.scryfall.io">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;800&family=Crimson+Pro:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css">
+<link rel="stylesheet" href="css/style.css?v=27">
 </head>
 <body>
 <header class="top">
@@ -20,22 +22,25 @@
   <nav id="tabs">
     <button data-tab="bustine">Bustine</button>
     <button data-tab="cardex">Cardex</button>
+    <button data-tab="borsa">Borsa</button>
     <button data-tab="torneo">Torneo</button>
+    <button data-tab="giochi">Giochi</button>
     <button data-tab="impostazioni">⚙</button>
   </nav>
   <div class="wallets">
+    <button class="wallet today hidden" id="todayBtn" title="Serie di accessi e missioni del giorno"><span class="tb-streak">🔥 <b>0</b></span><span class="pips"></span></button>
     <a class="demo-badge hidden" id="demoBadge" href="#impostazioni" title="Modalità demo: bustine illimitate, niente salvataggio">DEMO</a>
-    <div class="wallet" id="free" title="Bustine gratis">🎁 <b>0</b></div>
+    <div class="wallet" id="free" title="Bustine gratis">🎁 <b>0</b><i class="w-sub hidden"></i></div>
     <div class="wallet" id="wallet" title="Valuta"><span class="coin"></span><b id="coins">0</b></div>
   </div>
 </header>
 <main id="view"></main>
 <div id="modal" class="modal hidden"></div>
 <div id="toast" class="toast"></div>
-<script src="js/core.js"></script>
-<script src="js/store.js"></script>
-<script src="js/api.js"></script>
-<script src="js/app.js"></script>
+<script src="js/core.js?v=27"></script>
+<script src="js/store.js?v=27"></script>
+<script src="js/api.js?v=27"></script>
+<script src="js/app.js?v=27"></script>
 <script>if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});</script>
 </body>
 </html>

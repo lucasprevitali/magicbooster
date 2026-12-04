@@ -8,20 +8,83 @@
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   let nextSlot = 0;
 
-  async function scry(url) {
-    const wait = Math.max(0, nextSlot - Date.now());
-    nextSlot = Date.now() + wait + GAP;
+  /* Coda unica verso Scryfall (una richiesta ogni ~110 ms).
+     Le richieste "in sottofondo" (bg: preparazione del prossimo round o torneo) cedono il passo:
+     aspettano che non ci siano richieste dell'utente in corso, così non rallentano mai quello che sta facendo. */
+  // Scryfall (scryfall.com/docs/api/rate-limits): 10 richieste al secondo in generale, ma solo 2 al secondo
+  // per /cards/search, /cards/named, /cards/random e /cards/collection. Un 429 blocca l'accesso per 30 secondi
+  // (e il 429 arriva senza intestazioni CORS: nel browser sembra un errore di rete). Continuare a sbagliare porta al ban.
+  const GAP_HEAVY = 600, BLOCK = 31000;
+  const blocked = () => { nextHeavy = Math.max(nextHeavy, Date.now() + BLOCK); nextSlot = Math.max(nextSlot, Date.now() + BLOCK); };
+  const isHeavy = url => /\/cards\/(search|random|collection|named)/.test(url);
+  let nextHeavy = 0;
+  let fgPending = 0, lastFg = 0;
+  async function slot(bg, heavy) {
+    if (bg) { while (fgPending > 0 || Date.now() - lastFg < 700) await sleep(250); }
+    const now = Date.now();
+    const wait = Math.max(0, nextSlot - now, heavy ? nextHeavy - now : 0);
+    nextSlot = now + wait + GAP;
+    if (heavy) nextHeavy = now + wait + GAP_HEAVY;
     if (wait) await sleep(wait);
-    for (let attempt = 0; attempt < 5; attempt++) {
-      let r;
-      try { r = await fetch(url.startsWith('http') ? url : SCRY + url, { headers: { Accept: 'application/json' } }); }
-      catch (e) { await sleep(800 * (attempt + 1)); continue; }
-      if (r.status === 429) { await sleep(1500 * (attempt + 1)); continue; }
-      if (r.status === 404) return null;
-      if (!r.ok) throw new Error('Scryfall ' + r.status);
-      return r.json();
+  }
+  async function fg(bg, fn) {
+    if (bg) return fn();
+    fgPending++; lastFg = Date.now();
+    try { return await fn(); } finally { fgPending--; lastFg = Date.now(); }
+  }
+
+  function scry(url, bg) {
+    return fg(bg, async () => {
+      await slot(bg, isHeavy(url));
+      for (let attempt = 0; attempt < 5; attempt++) {
+        let r;
+        try { r = await fetch(url.startsWith('http') ? url : SCRY + url, { headers: { Accept: 'application/json' } }); }
+        catch (e) { if (attempt === 2) break; blocked(); await slot(bg, isHeavy(url)); continue; } // probabile 429 (blocco di 30 s): si ferma tutta la coda
+        if (r.status === 429) { if (attempt === 2) break; blocked(); await slot(bg, isHeavy(url)); continue; }
+        if (r.status === 404) return null;
+        if (!r.ok) throw new Error('Scryfall ' + r.status);
+        return r.json();
+      }
+      throw new Error('Scryfall non raggiungibile');
+    });
+  }
+
+  /* /cards/collection: fino a 75 carte per richiesta (POST) */
+  function collection(ids, bg) {
+    return fg(bg, async () => {
+      await slot(bg, true);
+      for (let attempt = 0; attempt < 4; attempt++) {
+        try {
+          const r = await fetch(SCRY + '/cards/collection', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ identifiers: ids.map(id => ({ id })) }) });
+          if (r.status === 429) { if (attempt === 2) break; blocked(); await slot(bg, true); continue; }
+          if (!r.ok) throw new Error('Scryfall ' + r.status);
+          return await r.json();
+        } catch (e) { if (attempt === 2) throw e; blocked(); await slot(bg, true); }
+      }
+      return null;
+    });
+  }
+
+  /* Carte per id (formato slim), con memoria: una sola richiesta ogni 75 carte invece di scaricare il set intero */
+  async function cardsByIds(ids, bg) {
+    const out = new Map(), need = [];
+    for (const id of new Set(ids)) { if (cardMemo.has(id) && cardMemo.get(id)) out.set(id, cardMemo.get(id)); else need.push(id); }
+    for (let i = 0; i < need.length; i += 75) {
+      const j = await collection(need.slice(i, i + 75), bg);
+      for (const c of (j && j.data) || []) { const sc = slim(c); cardMemo.set(c.id, sc); out.set(c.id, sc); }
     }
-    throw new Error('Scryfall non raggiungibile');
+    return out;
+  }
+
+  /* Prezzi attuali di molte carte: /cards/collection accetta 75 identificativi per richiesta. */
+  async function freshPrices(ids, onProgress) {
+    const out = new Map();
+    for (let i = 0; i < ids.length; i += 75) {
+      const j = await collection(ids.slice(i, i + 75));
+      for (const c of (j && j.data) || []) out.set(c.id, { usd: num(c.prices && c.prices.usd), usdFoil: num(c.prices && (c.prices.usd_foil || c.prices.usd_etched)) });
+      onProgress && onProgress(Math.min(ids.length, i + 75), ids.length);
+    }
+    return out;
   }
 
   async function searchAll(q, extra = '', onPage) {
@@ -67,29 +130,45 @@
       fx: (c.frame_effects || []).concat(c.promo_types || []),
       usd: num(c.prices && c.prices.usd),
       usdFoil: num(c.prices && (c.prices.usd_foil || c.prices.usd_etched)),
-      eur: num(c.prices && c.prices.eur)
+      eur: num(c.prices && c.prices.eur),
+      // per i traguardi (cicli e leggende)
+      text: c.oracle_text != null ? c.oracle_text : (c.card_faces || []).map(x => x.oracle_text || '').join('\n'),
+      colors: c.colors || (f.colors || []),
+      ci: c.color_identity || []
     };
   }
 
-  /* ---- Pool ranked: tutti gli artwork unici, carte cartacee, niente set promo ---- */
+  /* ---- Pool del torneo: tutti gli artwork unici, carte cartacee, niente set promo ----
+     Non si scarica più tutto il pool (~300 pagine): per ogni torneo si pescano pagine a caso
+     della ricerca e da ognuna 2 artwork a caso. Circa 17 richieste (~2 s), fatte in sottofondo prima del torneo. */
   const POOL_QUERY = 'game:paper -st:promo -st:memorabilia include:extras';
+  const POOL_URL = `/cards/search?q=${encodeURIComponent(POOL_QUERY)}&unique=art&order=released`;
+  const poolRec = c => ({ art: c.art, id: c.id, name: c.name, set: c.set, setName: c.setName, artist: c.artist, crop: c.crop, normal: c.normal, year: c.year, rarity: c.rarity });
 
-  async function downloadPool(onProgress) {
-    const status = (await Store.get('meta', 'poolStatus')) || {};
-    let url = status.next && !status.complete ? status.next
-      : `/cards/search?q=${encodeURIComponent(POOL_QUERY)}&unique=art&order=released`;
-    if (!status.next || status.complete) await Store.clear('pool');
-    let done = status.complete ? 0 : (status.done || 0);
-    while (url) {
-      const j = await scry(url);
-      if (!j) break;
-      const recs = j.data.map(slim).filter(c => c.crop).map(c => [c.art, { art: c.art, id: c.id, name: c.name, set: c.set, setName: c.setName, artist: c.artist, crop: c.crop, normal: c.normal, year: c.year, rarity: c.rarity }]);
-      await Store.putMany('pool', recs);
-      done += j.data.length;
-      url = j.has_more ? j.next_page : null;
-      await Store.put('meta', 'poolStatus', { next: url, done, total: j.total_cards, complete: !url, at: Date.now() });
-      if (onProgress) onProgress(done, j.total_cards);
+  async function artTotal(bg) {
+    const c = await Store.get('cache', 'artTotal');
+    if (c && Date.now() - c.at < 7 * DAY) return c.total;
+    const j = await scry(POOL_URL, bg);
+    const total = (j && j.total_cards) || 0;
+    if (total) await Store.put('cache', 'artTotal', { at: Date.now(), total });
+    return total;
+  }
+
+  async function randomArts(n, bg) {
+    const total = await artTotal(bg);
+    if (!total) throw new Error('Scryfall non risponde');
+    const pages = Math.ceil(total / 175), per = 2;
+    const want = Core.sample(Array.from({ length: pages }, (_, i) => i + 1), Math.min(pages, Math.ceil(n / per) + 2));
+    // le pagine profonde della ricerca richiedono ~3 s ciascuna a Scryfall: si chiedono tutte insieme
+    // (la coda le fa partire a 110 ms una dall'altra), così il totale è di pochi secondi invece di quasi un minuto
+    const res = await Promise.all(want.map(p => scry(POOL_URL + (p > 1 ? `&page=${p}` : ''), bg).catch(() => null)));
+    const out = [], seen = new Set();
+    for (const j of res) {
+      const recs = ((j && j.data) || []).map(slim).filter(c => c.crop && !seen.has(c.art));
+      for (const c of Core.sample(recs, per)) { if (out.length < n) { out.push(poolRec(c)); seen.add(c.art); } }
     }
+    if (out.length < n) throw new Error('Scryfall non risponde');
+    return Core.shuffle(out);
   }
 
   /* ---- Set ---- */
@@ -110,7 +189,7 @@
   }
 
   async function getSetCards(code) {
-    const key = 'set:' + code;
+    const key = 'set2:' + code; // set2: carte con testo e colori (servono ai traguardi)
     const c = await Store.get('cache', key);
     if (c && Date.now() - c.at < 7 * DAY) return c.cards;
     const cards = (await searchAll(`e:${code} include:extras`, '&unique=prints&order=set')).map(slim);
@@ -146,12 +225,17 @@
   const TYPE_LABEL = { play: 'Play Booster', draft: 'Draft Booster', set: 'Set Booster', collector: 'Collector Booster', default: 'Booster', jumpstart: 'Jumpstart', 'collector-sample': 'Collector Sample' };
   const typeLabel = t => TYPE_LABEL[t] || t.replace(/-/g, ' ').replace(/\b\w/g, m => m.toUpperCase());
 
-  async function fetchMtgjsonSet(code) {
-    try {
-      const r = await fetch(`${MTGJSON}/${code.toUpperCase()}.json`);
-      if (!r.ok) return null;
-      return (await r.json()).data;
-    } catch (e) { return null; }
+  const mjMemo = new Map();
+  function fetchMtgjsonSet(code) {
+    code = code.toUpperCase();
+    if (!mjMemo.has(code)) {
+      mjMemo.set(code, (async () => {
+        try { const r = await fetch(`${MTGJSON}/${code}.json`); return r.ok ? (await r.json()).data : null; }
+        catch (e) { return null; }
+      })());
+      while (mjMemo.size > 4) mjMemo.delete(mjMemo.keys().next().value); // i file MTGJSON sono grandi: se ne tengono pochi in memoria
+    }
+    return mjMemo.get(code);
   }
 
   function uuidMap(data, wanted, meta) {
@@ -230,10 +314,9 @@
       cfg.hasToken = Object.values(cfg.sheets).some(sh => { const u = Object.keys(sh.cards); return u.length && u.every(x => tokenUuids.has(x)); });
     }
     sources.delete(code.toUpperCase());
-    for (const s of [...sources].slice(0, 8)) {
-      if ([...wanted].every(u => map[u] && meta[u])) break;
-      const d = await fetchMtgjsonSet(s);
-      if (d) Object.assign(map, uuidMap(d, wanted, meta));
+    if (![...wanted].every(u => map[u] && meta[u])) {
+      const ds = await Promise.all([...sources].slice(0, 8).map(s => fetchMtgjsonSet(s)));
+      for (const d of ds) if (d) Object.assign(map, uuidMap(d, wanted, meta));
     }
     for (const cfg of Object.values(types)) {
       cfg.rank = {}; cfg.classes = {};
@@ -285,14 +368,32 @@
   }
   const packImgFor = (imgs, type) => imgs[type] || (/^(draft|default)$/.test(type) ? (imgs.draft || imgs.default || imgs.booster) : null) || null;
 
-  async function boosterInfo(set, onStep) {
+  /* ---- Dati statici delle bustine, pubblicati col sito (data/boosters/) ----
+     Generati da Impostazioni → "Genera dati bustine" e divisi con tools/dati-bustine.py.
+     Se un set non c'è (set nuovo), si calcola dal vivo come prima. */
+  let idxP = null;
+  function boosterIndex() {
+    if (!idxP) idxP = fetch('data/boosters/index.json').then(r => r.ok ? r.json() : null).catch(() => null);
+    return idxP;
+  }
+  async function staticInfo(code) {
+    const idx = await boosterIndex();
+    if (!idx || !idx.sets || !idx.sets[code]) return null;
+    try { const r = await fetch(`data/boosters/${code}.json?g=${encodeURIComponent(idx.generated || '')}`); return r.ok ? await r.json() : null; }
+    catch (e) { return null; }
+  }
+
+  async function boosterInfo(set, onStep, opts = {}) {
+    if (!opts.live) { const st = await staticInfo(set.code); if (st) return st; }
     const key = 'bi8:' + set.code;
     const c = await Store.get('cache', key);
-    if (c && Date.now() - c.at < 7 * DAY) return c.info;
-    onStep && onStep('Carico le carte del set da Scryfall…');
+    if (c && Date.now() - c.at < 7 * DAY && (!opts.complete || (c.info.tokenIds && (c.info.source !== 'model' || c.info.buckets)))) return c.info;
+    onStep && onStep('Carico le carte del set e la configurazione delle bustine…');
+    // MTGJSON (configurazione e foto della bustina, un solo download) parte subito, in parallelo con Scryfall
+    const mjP = loadMtgjsonBoosters(set.code).catch(() => null);
+    const imgsP = packImages(set.code).catch(() => ({}));
     const cards = await getSetCards(set.code);
     const byId = new Map(cards.map(x => [x.id, x]));
-    onStep && onStep('Carico i token del set…');
     let tokens = [];
     try { tokens = await getTokenCards(set); } catch (e) { /* nessun token */ }
     const tokenEv = tokens.length ? tokens.reduce((s, t) => s + cardPrice(t, false), 0) / tokens.length : 0;
@@ -301,13 +402,12 @@
       const slots = tokens.length ? Core.tokenSlots(name, set.date, hasToken) : [];
       return { ev: ev + slots.reduce((s, x) => s + (x.foil ? tokenEvFoil : tokenEv), 0), size: size + slots.length, tokens: slots.length };
     };
-    onStep && onStep('Carico la configurazione reale delle bustine (MTGJSON)…');
-    const mj = await loadMtgjsonBoosters(set.code);
+    const mj = await mjP;
     let info;
     if (mj) {
-      for (const s of mj.sources) {
-        try { (await getSetCards(s)).forEach(x => byId.set(x.id, x)); } catch (e) { /* set sorgente non disponibile */ }
-      }
+      // carte di altri set presenti nelle bustine (The List, Special Guests…): solo quelle che servono, per id
+      const missing = [...new Set(Object.values(mj.map))].filter(id => !byId.has(id));
+      if (missing.length) { try { (await cardsByIds(missing)).forEach((x, id) => byId.set(id, x)); } catch (e) { /* prezzi mancanti: 0,05 $ */ } }
       const priceOf = (u, foil) => cardPrice(byId.get(mj.map[u]), foil);
       const types = Object.entries(mj.types).map(([name, cfg]) => {
         const ev = Core.evFromConfig(cfg, priceOf);
@@ -326,20 +426,20 @@
       const size = layout.slots.reduce((s, x) => s + x[1], 0);
       const w = withTokens(set.date >= '2024-02-09' ? 'play' : 'default', false, ev, size);
       info = { source: 'model', types: [{ name: set.date >= '2024-02-09' ? 'play' : 'default', label: set.date >= '2024-02-09' ? 'Play Booster' : 'Booster', ev: w.ev, price: priceToCoins(w.ev), size: w.size, tokens: w.tokens }], layout };
+      info.buckets = Object.fromEntries(Object.entries(b).map(([k, v]) => [k, v.map(x => x.id)])); // per aprire la bustina senza riscaricare il set
     }
-    let imgs = {};
-    try { imgs = await packImages(set.code); } catch (e) { /* nessuna foto */ }
+    info.tokenIds = tokens.map(t => t.id);
+    const imgs = await imgsP;
     info.types.forEach(t => { t.img = packImgFor(imgs, t.name); });
     await Store.put('cache', key, { at: Date.now(), info });
     return info;
   }
 
   async function openPack(set, info, typeName) {
-    const cards = await getSetCards(set.code);
-    const byId = new Map(cards.map(x => [x.id, x]));
-    for (const s of info.sources || []) {
-      try { (await getSetCards(s)).forEach(x => byId.set(x.id, x)); } catch (e) { /* ignora */ }
-    }
+    // carte del set già in cache (se c'è): altrimenti si scaricano solo quelle uscite, per id
+    const byId = new Map();
+    const cached = await Store.get('cache', 'set2:' + set.code);
+    if (cached && cached.cards) cached.cards.forEach(x => byId.set(x.id, x));
     let pulls;
     if (info.source === 'mtgjson') {
       const cfg = info.cfg[typeName];
@@ -355,27 +455,32 @@
         return sid ? { id: sid, foil: p.foil, sheet: p.sheet } : null;
       }).filter(Boolean);
     } else {
-      pulls = Core.fallbackOpen(info.layout, buckets(cards));
-    }
-    const out = [];
-    for (const p of pulls) {
-      let card = byId.get(p.id);
-      if (!card) card = await getCard(p.id); // carte da set sorgente o token
-      if (card) out.push({ card, foil: p.foil, sheet: p.sheet || null });
+      const bk = info.buckets ? Object.fromEntries(Object.entries(info.buckets).map(([k, v]) => [k, v.map(id => ({ id }))])) : buckets(await getSetCards(set.code));
+      pulls = Core.fallbackOpen(info.layout, bk);
     }
     // slot token: pubblicità / carte d'aiuto / art card sostituite da un token del set
     const hasToken = info.source === 'mtgjson' && info.cfg[typeName] && info.cfg[typeName].hasToken;
     const slots = Core.tokenSlots(typeName, set.date, hasToken);
+    let tokenPicks = [];
     if (slots.length) {
-      let tokens = [];
-      try { tokens = await getTokenCards(set); } catch (e) { /* nessun token */ }
-      const picks = Core.sample(tokens, slots.length);
-      slots.forEach((s, i) => {
-        if (!picks[i]) return;
-        const it = { card: picks[i], foil: s.foil, token: true, sheet: 'token (sostituisce pubblicità/art card)' };
-        if (s.at === 'front') out.unshift(it); else out.push(it);
-      });
+      let tokenIds = info.tokenIds;
+      if (!tokenIds) { try { const tk = await getTokenCards(set); tk.forEach(x => byId.set(x.id, x)); tokenIds = tk.map(x => x.id); } catch (e) { tokenIds = []; } }
+      tokenPicks = Core.sample(tokenIds, slots.length);
     }
+    // una sola richiesta a Scryfall per tutte le carte della bustina che non sono già in memoria
+    const need = pulls.map(p => p.id).concat(tokenPicks).filter(id => !byId.has(id));
+    if (need.length) (await cardsByIds(need)).forEach((c, id) => byId.set(id, c));
+    const out = [];
+    for (const p of pulls) {
+      const card = byId.get(p.id);
+      if (card) out.push({ card, foil: p.foil, sheet: p.sheet || null });
+    }
+    slots.forEach((s, i) => {
+      const card = byId.get(tokenPicks[i]);
+      if (!card) return;
+      const it = { card, foil: s.foil, token: true, sheet: 'token (sostituisce pubblicità/art card)' };
+      if (s.at === 'front') out.unshift(it); else out.push(it);
+    });
     return out;
   }
 
@@ -420,5 +525,5 @@
     return out;
   }
 
-  root.Api = { CARD_BACK, auditSet, scry, slim, downloadPool, getSets, getSetCards, getTokenCards, getCard, boosterInfo, openPack, cardPrice, COIN_PER_USD, typeLabel };
+  root.Api = { CARD_BACK, auditSet, scry, freshPrices, slim, randomArts, artTotal, boosterIndex, cardsByIds, getSets, getSetCards, getTokenCards, getCard, boosterInfo, openPack, cardPrice, COIN_PER_USD, typeLabel };
 })(window);
